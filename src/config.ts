@@ -5,8 +5,16 @@ import { join } from "path";
 import { isWindows } from "./paths";
 import { resolveSSHConfigForHost } from "./keys";
 
-const SAFE_HOST_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._\-]*[a-zA-Z0-9]$|^[a-zA-Z0-9]$/;
+const SAFE_HOST_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9.\-]*[a-zA-Z0-9]$|^[a-zA-Z0-9]$/;
+const SAFE_IPV6_PATTERN = /^[0-9a-fA-F:]+$/;
 const SAFE_USER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_\-]*$/;
+
+function isValidHost(host: string): boolean {
+  if (host.includes(":")) {
+    return SAFE_IPV6_PATTERN.test(host);
+  }
+  return SAFE_HOST_PATTERN.test(host);
+}
 
 export const BifrostServerSchema = z.object({
   host: z
@@ -14,8 +22,8 @@ export const BifrostServerSchema = z.object({
     .min(1)
     .max(253)
     .refine(
-      (h) => SAFE_HOST_PATTERN.test(h),
-      { message: "Invalid host format. Use IP or hostname without special characters." }
+      (h) => isValidHost(h),
+      { message: "Invalid host format. Use IP (v4/v6) or hostname without special characters." }
     ),
   user: z
     .string()
@@ -59,8 +67,8 @@ const BifrostServerEntrySchema = z.object({
     .min(1)
     .max(253)
     .refine(
-      (h) => SAFE_HOST_PATTERN.test(h),
-      { message: "Invalid host format. Use IP or hostname without special characters." }
+      (h) => isValidHost(h),
+      { message: "Invalid host format. Use IP (v4/v6) or hostname without special characters." }
     ),
   user: z
     .string()
@@ -172,19 +180,25 @@ function parseServerShorthandEntry(input: string): { host: string; user?: string
     remainder = remainder.slice(atIndex + 1);
   }
 
-  const colonIndex = remainder.lastIndexOf(":");
-  if (colonIndex !== -1) {
-    const portStr = remainder.slice(colonIndex + 1);
-    const parsedPort = Number(portStr);
-    if (!Number.isNaN(parsedPort) && Number.isInteger(parsedPort) && parsedPort > 0) {
-      port = parsedPort;
-      remainder = remainder.slice(0, colonIndex);
+  // For IPv6 addresses (detected by >2 colons), skip port extraction
+  // since bare IPv6 can't have a port suffix without brackets
+  const isIPv6 = remainder.includes(":") && remainder.split(":").length > 2;
+
+  if (!isIPv6) {
+    const colonIndex = remainder.lastIndexOf(":");
+    if (colonIndex !== -1) {
+      const portStr = remainder.slice(colonIndex + 1);
+      const parsedPort = Number(portStr);
+      if (!Number.isNaN(parsedPort) && Number.isInteger(parsedPort) && parsedPort > 0) {
+        port = parsedPort;
+        remainder = remainder.slice(0, colonIndex);
+      }
     }
   }
 
   host = remainder;
 
-  if (!SAFE_HOST_PATTERN.test(host)) {
+  if (!isValidHost(host)) {
     throw new Error(`Invalid host in shorthand "${input}": ${host}`);
   }
   if (user !== undefined && !SAFE_USER_PATTERN.test(user)) {
